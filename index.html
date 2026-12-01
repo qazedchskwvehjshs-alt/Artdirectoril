@@ -471,4 +471,450 @@
       updateTimerDisplay();
     }
 
-    funct
+    function startStopwatch() {
+  if (swInterval) return;
+  const start = Date.now() - swElapsedMs;
+  swInterval = setInterval(() => {
+    swElapsedMs = Date.now() - start;
+    updateStopwatchDisplay();
+  }, 50);
+}
+
+function pauseStopwatch() {
+  clearInterval(swInterval);
+  swInterval = null;
+}
+
+function resetStopwatch() {
+  pauseStopwatch();
+  swElapsedMs = 0;
+  updateStopwatchDisplay();
+}
+
+function updateStopwatchDisplay() {
+  const el = document.getElementById('sw-display');
+  if (!el) return;
+  const totalSec = Math.floor(swElapsedMs / 1000);
+  const ms = Math.floor((swElapsedMs % 1000) / 10);
+  const m = Math.floor(totalSec / 60);
+  const s = totalSec % 60;
+  el.textContent = `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}.${String(ms).padStart(2, '0')}`;
+}
+
+function renderCalendar(container) {
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = now.getMonth();
+  const monthName = now.toLocaleDateString('ru-RU', { month: 'long', year: 'numeric' });
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+  const firstDay = (new Date(year, month, 1).getDay() + 6) % 7;
+
+  let cells = '';
+  for (let i = 0; i < firstDay; i++) cells += '<div></div>';
+  for (let d = 1; d <= daysInMonth; d++) {
+    const key = `${year}-${String(month + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    const hasNote = Boolean(appState.notes[key]);
+    const isToday = d === now.getDate();
+    cells += `
+      <button onclick="selectCalendarDay('${key}')" class="p-2 rounded-xl text-sm flex flex-col items-center justify-center border ${
+        isToday ? 'border-indigo-400 bg-indigo-500/20 text-white font-bold' : 'border-slate-800 bg-slate-900/70 text-slate-200'
+      }">
+        <span>${d}</span>
+        <span class="w-1.5 h-1.5 rounded-full mt-0.5 ${hasNote ? 'bg-emerald-400' : 'bg-transparent'}"></span>
+      </button>`;
+  }
+
+  const activeKey = appState.selectedDate || `${year}-${String(month + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  const currentNote = appState.notes[activeKey] || '';
+
+  container.innerHTML = `
+    <div class="space-y-4">
+      <div class="flex items-center justify-between">
+        <h2 class="text-lg font-semibold capitalize">${monthName}</h2>
+        <span class="text-xs text-slate-400">Заметки и события</span>
+      </div>
+      <div class="grid grid-cols-7 gap-1.5 text-center text-xs text-slate-400">
+        <div>Пн</div><div>Вт</div><div>Ср</div><div>Чт</div><div>Пт</div><div>Сб</div><div>Вс</div>
+      </div>
+      <div class="grid grid-cols-7 gap-1.5">${cells}</div>
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl p-3 space-y-2">
+        <div class="text-xs text-slate-400">Дата: <span class="text-slate-200 font-medium">${activeKey}</span></div>
+        <textarea id="cal-note-input" rows="3" placeholder="Событие или заметка на этот день..." class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-sm text-white focus:outline-none focus:border-indigo-500">${currentNote}</textarea>
+        <button onclick="saveCalendarNote('${activeKey}')" class="w-full py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-sm font-medium">Сохранить заметку</button>
+      </div>
+    </div>`;
+}
+
+function selectCalendarDay(key) {
+  appState.selectedDate = key;
+  saveLocalState();
+  renderCurrentModule();
+}
+
+function saveCalendarNote(key) {
+  const input = document.getElementById('cal-note-input');
+  if (!input) return;
+  const val = input.value.trim();
+  if (val) appState.notes[key] = val;
+  else delete appState.notes[key];
+  saveLocalState();
+  renderCurrentModule();
+}
+
+function openDB() {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open('ArtdirectorilDB', 1);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains('shelves')) {
+        db.createObjectStore('shelves', { keyPath: 'id', autoIncrement: true });
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function renderShelves(container) {
+  const db = await openDB();
+  const tx = db.transaction('shelves', 'readonly');
+  const store = tx.objectStore('shelves');
+  const items = await new Promise((res) => {
+    const r = store.getAll();
+    r.onsuccess = () => res(r.result || []);
+  });
+
+  const listHtml = items.length
+    ? items.map((item) => `
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl p-3 flex items-center justify-between gap-3">
+          <div class="min-w-0">
+            <div class="text-xs text-indigo-400">Полка: ${escapeHtml(item.shelf || 'Общая')}</div>
+            <div class="text-sm font-medium truncate">${escapeHtml(item.name)}</div>
+            <div class="text-xs text-slate-400">${Math.round((item.size || 0) / 1024)} КБ</div>
+          </div>
+          <div class="flex items-center gap-2 shrink-0">
+            ${item.dataUrl && item.type?.startsWith('image/') ? `<img src="${item.dataUrl}" class="w-11 h-11 rounded-lg object-cover border border-slate-700" />` : ''}
+            <button onclick="deleteShelfItem(${item.id})" class="px-2.5 py-1.5 rounded-lg bg-rose-500/20 text-rose-300 text-xs">Удалить</button>
+          </div>
+        </div>`).join('')
+    : '<div class="text-sm text-slate-400 bg-slate-900/60 border border-slate-800/80 rounded-2xl p-4 text-center">На полках пока пусто. Загрузи файл или картинку.</div>';
+
+  container.innerHTML = `
+    <div class="space-y-4">
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl p-3 space-y-2.5">
+        <div class="text-sm font-semibold">Полочки — локальное хранилище</div>
+        <input id="shelf-name-input" type="text" placeholder="Название полки (например, Учёба или Арты)" class="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm text-white" />
+        <input id="shelf-file-input" type="file" class="w-full text-xs text-slate-300 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-indigo-600 file:text-white" />
+        <button onclick="addShelfItem()" class="w-full py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-sm font-medium">Положить на полку</button>
+      </div>
+      <div class="space-y-2">${listHtml}</div>
+    </div>`;
+}
+
+async function addShelfItem() {
+  const shelfEl = document.getElementById('shelf-name-input');
+  const fileEl = document.getElementById('shelf-file-input');
+  const file = fileEl?.files?.[0];
+  if (!file) return;
+
+  const dataUrl = await new Promise((res) => {
+    const reader = new FileReader();
+    reader.onload = () => res(reader.result);
+    reader.readAsDataURL(file);
+  });
+
+  const db = await openDB();
+  const tx = db.transaction('shelves', 'readwrite');
+  tx.objectStore('shelves').add({
+    shelf: (shelfEl?.value || '').trim() || 'Общая',
+    name: file.name,
+    type: file.type,
+    size: file.size,
+    dataUrl,
+    createdAt: Date.now()
+  });
+  await new Promise((res) => { tx.oncomplete = res; });
+  renderCurrentModule();
+}
+
+async function deleteShelfItem(id) {
+  const db = await openDB();
+  const tx = db.transaction('shelves', 'readwrite');
+  tx.objectStore('shelves').delete(id);
+  await new Promise((res) => { tx.oncomplete = res; });
+  renderCurrentModule();
+}
+
+function renderGames(container) {
+  const activeGame = appState.activeGame || 'menu';
+  container.innerHTML = `
+    <div class="space-y-4">
+      <div class="flex gap-2 overflow-x-auto pb-1">
+        <button onclick="setGame('menu')" class="px-3 py-1.5 rounded-xl text-xs font-medium ${activeGame === 'menu' ? 'bg-indigo-600 text-white' : 'bg-slate-900 text-slate-300 border border-slate-800'}">Каталог</button>
+        <button onclick="setGame('checkers')" class="px-3 py-1.5 rounded-xl text-xs font-medium ${activeGame === 'checkers' ? 'bg-indigo-600 text-white' : 'bg-slate-900 text-slate-300 border border-slate-800'}">Шашки</button>
+        <button onclick="setGame('chess')" class="px-3 py-1.5 rounded-xl text-xs font-medium ${activeGame === 'chess' ? 'bg-indigo-600 text-white' : 'bg-slate-900 text-slate-300 border border-slate-800'}">Шахматы</button>
+      </div>
+      <div id="game-stage" class="bg-slate-900 border border-slate-800 rounded-2xl p-3"></div>
+    </div>`;
+
+  const stage = document.getElementById('game-stage');
+  if (activeGame === 'menu') {
+    stage.innerHTML = `
+      <div class="space-y-2.5">
+        <div class="text-sm font-semibold">Мини-игры</div>
+        <button onclick="setGame('checkers')" class="w-full text-left p-3 rounded-xl bg-slate-950 border border-slate-800 hover:border-indigo-500">
+          <div class="font-medium text-sm">Шашки против бота</div>
+          <div class="text-xs text-slate-400">Быстрая партия на доске 8×8</div>
+        </button>
+        <button onclick="setGame('chess')" class="w-full text-left p-3 rounded-xl bg-slate-950 border border-slate-800 hover:border-indigo-500">
+          <div class="font-medium text-sm">Шахматы против бота</div>
+          <div class="text-xs text-slate-400">Классическая расстановка и ходы с ботом</div>
+        </button>
+      </div>`;
+  } else if (activeGame === 'checkers') {
+    renderCheckers(stage);
+  } else {
+    renderChess(stage);
+  }
+}
+
+function setGame(game) {
+  appState.activeGame = game;
+  saveLocalState();
+  renderCurrentModule();
+}
+
+let checkersBoard = null;
+let selectedChecker = null;
+
+function initCheckers() {
+  checkersBoard = Array.from({ length: 8 }, (_, r) =>
+    Array.from({ length: 8 }, (_, c) => {
+      if ((r + c) % 2 === 1) {
+        if (r < 3) return 'b';
+        if (r > 4) return 'w';
+      }
+      return null;
+    })
+  );
+  selectedChecker = null;
+}
+
+function renderCheckers(stage) {
+  if (!checkersBoard) initCheckers();
+  let grid = '';
+  for (let r = 0; r < 8; r++) {
+    for (let c = 0; c < 8; c++) {
+      const dark = (r + c) % 2 === 1;
+      const piece = checkersBoard[r][c];
+      const isSel = selectedChecker && selectedChecker.r === r && selectedChecker.c === c;
+      const pieceHtml = piece
+        ? `<span class="w-6 h-6 rounded-full inline-block ${piece === 'w' ? 'bg-amber-100 border-2 border-amber-400' : 'bg-rose-600 border-2 border-rose-300'}"></span>`
+        : '';
+      grid += `<button onclick="clickChecker(${r},${c})" class="aspect-square flex items-center justify-center ${dark ? 'bg-slate-800' : 'bg-slate-700/40'} ${isSel ? 'ring-2 ring-indigo-400' : ''}">${pieceHtml}</button>`;
+    }
+  }
+  stage.innerHTML = `
+    <div class="space-y-3">
+      <div class="flex items-center justify-between">
+        <span class="text-xs text-slate-300">Твои: светлые (снизу)</span>
+        <button onclick="initCheckers(); renderCurrentModule();" class="px-2.5 py-1 rounded-lg bg-slate-800 text-xs">Сброс</button>
+      </div>
+      <div class="grid grid-cols-8 rounded-xl overflow-hidden border border-slate-700">${grid}</div>
+    </div>`;
+}
+
+function clickChecker(r, c) {
+  const piece = checkersBoard[r][c];
+  if (selectedChecker) {
+    const sr = selectedChecker.r;
+    const sc = selectedChecker.c;
+    const dr = r - sr;
+    const dc = Math.abs(c - sc);
+    if (!piece && (r + c) % 2 === 1) {
+      if (dr === -1 && dc === 1) {
+        checkersBoard[r][c] = 'w';
+        checkersBoard[sr][sc] = null;
+        selectedChecker = null;
+        botCheckerMove();
+        renderCurrentModule();
+        return;
+      }
+      const midR = sr + dr / 2;
+      const midC = sc + (c - sc) / 2;
+      if (dr === -2 && dc === 2 && checkersBoard[midR]?.[midC] === 'b') {
+        checkersBoard[r][c] = 'w';
+        checkersBoard[sr][sc] = null;
+        checkersBoard[midR][midC] = null;
+        selectedChecker = null;
+        botCheckerMove();
+        renderCurrentModule();
+        return;
+      }
+    }
+    selectedChecker = null;
+    renderCurrentModule();
+    return;
+  }
+  if (piece === 'w') {
+    selectedChecker = { r, c };
+    renderCurrentModule();
+  }
+}
+
+function botCheckerMove() {
+  for (let r = 0; r < 8; r++) {
+    for (let c = 0; c < 8; c++) {
+      if (checkersBoard[r][c] === 'b') {
+        for (const dc of [-1, 1]) {
+          const nr = r + 1;
+          const nc = c + dc;
+          if (nr < 8 && nc >= 0 && nc < 8 && !checkersBoard[nr][nc]) {
+            checkersBoard[nr][nc] = 'b';
+            checkersBoard[r][c] = null;
+            return;
+          }
+        }
+      }
+    }
+  }
+}
+
+const CHESS_GLYPHS = {
+  wK: '♔', wQ: '♕', wR: '♖', wB: '♗', wN: '♘', wP: '♙',
+  bK: '♚', bQ: '♛', bR: '♜', bB: '♝', bN: '♞', bP: '♟'
+};
+let chessBoard = null;
+let selectedChess = null;
+
+function initChess() {
+  chessBoard = [
+    ['bR', 'bN', 'bB', 'bQ', 'bK', 'bB', 'bN', 'bR'],
+    Array(8).fill('bP'),
+    Array(8).fill(null),
+    Array(8).fill(null),
+    Array(8).fill(null),
+    Array(8).fill(null),
+    Array(8).fill('wP'),
+    ['wR', 'wN', 'wB', 'wQ', 'wK', 'wB', 'wN', 'wR']
+  ];
+  selectedChess = null;
+}
+
+function renderChess(stage) {
+  if (!chessBoard) initChess();
+  let grid = '';
+  for (let r = 0; r < 8; r++) {
+    for (let c = 0; c < 8; c++) {
+      const dark = (r + c) % 2 === 1;
+      const p = chessBoard[r][c];
+      const isSel = selectedChess && selectedChess.r === r && selectedChess.c === c;
+      grid += `<button onclick="clickChess(${r},${c})" class="aspect-square text-xl flex items-center justify-center ${dark ? 'bg-slate-800' : 'bg-slate-700/40'} ${isSel ? 'ring-2 ring-indigo-400' : ''}">${p ? CHESS_GLYPHS[p] : ''}</button>`;
+    }
+  }
+  stage.innerHTML = `
+    <div class="space-y-3">
+      <div class="flex items-center justify-between">
+        <span class="text-xs text-slate-300">Белые (снизу) — ход за тобой</span>
+        <button onclick="initChess(); renderCurrentModule();" class="px-2.5 py-1 rounded-lg bg-slate-800 text-xs">Сброс</button>
+      </div>
+      <div class="grid grid-cols-8 rounded-xl overflow-hidden border border-slate-700">${grid}</div>
+    </div>`;
+}
+
+function clickChess(r, c) {
+  const p = chessBoard[r][c];
+  if (selectedChess) {
+    const sr = selectedChess.r;
+    const sc = selectedChess.c;
+    if (!(sr === r && sc === c) && (!p || p.startsWith('b'))) {
+      chessBoard[r][c] = chessBoard[sr][sc];
+      chessBoard[sr][sc] = null;
+      selectedChess = null;
+      botChessMove();
+      renderCurrentModule();
+      return;
+    }
+    selectedChess = null;
+    renderCurrentModule();
+    return;
+  }
+  if (p && p.startsWith('w')) {
+    selectedChess = { r, c };
+    renderCurrentModule();
+  }
+}
+
+function botChessMove() {
+  for (let r = 0; r < 8; r++) {
+    for (let c = 0; c < 8; c++) {
+      const p = chessBoard[r][c];
+      if (p && p.startsWith('b')) {
+        const nr = r + 1;
+        if (nr < 8 && !chessBoard[nr][c]) {
+          chessBoard[nr][c] = p;
+          chessBoard[r][c] = null;
+          return;
+        }
+      }
+    }
+  }
+}
+
+async function exportBackup() {
+  const db = await openDB();
+  const tx = db.transaction('shelves', 'readonly');
+  const shelves = await new Promise((res) => {
+    const r = tx.objectStore('shelves').getAll();
+    r.onsuccess = () => res(r.result || []);
+  });
+  const payload = JSON.stringify({ state: appState, shelves }, null, 2);
+  const blob = new Blob([payload], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `artdirectoril-backup-${new Date().toISOString().slice(0, 10)}.json`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+function importBackup() {
+  const input = document.createElement('input');
+  input.type = 'file';
+  input.accept = 'application/json';
+  input.onchange = async () => {
+    const file = input.files?.[0];
+    if (!file) return;
+    const data = JSON.parse(await file.text());
+    if (data.state) {
+      appState = { ...appState, ...data.state };
+      saveLocalState();
+    }
+    if (Array.isArray(data.shelves)) {
+      const db = await openDB();
+      const tx = db.transaction('shelves', 'readwrite');
+      const store = tx.objectStore('shelves');
+      store.clear();
+      data.shelves.forEach((item) => {
+        const { id, ...rest } = item;
+        store.add(rest);
+      });
+      await new Promise((res) => { tx.oncomplete = res; });
+    }
+    renderCurrentModule();
+  };
+  input.click();
+}
+
+function escapeHtml(str) {
+  return String(str || '').replace(/[&<>"']/g, (m) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  }[m]));
+}
+
+loadLocalState();
+renderCurrentModule();
+</script>
+</body>
+</html>
+
