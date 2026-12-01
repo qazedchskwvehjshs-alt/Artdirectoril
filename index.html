@@ -940,14 +940,6 @@ function renderChess(stage) {
       const p = chessBoard[r][c];
       const isSel = selectedChess && selectedChess.r === r && selectedChess.c === c;
       grid += `<button onclick="clickChess(${r},${c})" class="aspect-square text-xl flex items-center justify-center ${dark ? 'bg-slate-800' : 'bg-slate-700/40'} ${isSel ? 'ring-2 ring-indigo-400' : ''}">${p ? CHESS_GLYPHS[p] : ''}</button>`;
-    }
-  }
-  stage.innerHTML = `
-    <div class="space-y-3">
-      <div class="flex items-center justify-between">
-        <span class="text-xs text-slate-300">Белые (снизу) — ход за тобой</span>
-        <button onclick="initChess(); renderCurrentModule();" class="px-2.5 py-1 rounded-lg bg-slate-800 text-xs">Сброс</button>
-      </div>
       <div class="grid grid-cols-8 rounded-xl overflow-hidden border border-slate-700">${grid}</div>
     </div>`;
 }
