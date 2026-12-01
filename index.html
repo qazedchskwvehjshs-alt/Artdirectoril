@@ -917,4 +917,133 @@ renderCurrentModule();
 </script>
 </body>
 </html>
+function initChess() {
+  chessBoard = [
+    ['bR', 'bN', 'bB', 'bQ', 'bK', 'bB', 'bN', 'bR'],
+    Array(8).fill('bP'),
+    Array(8).fill(null),
+    Array(8).fill(null),
+    Array(8).fill(null),
+    Array(8).fill(null),
+    Array(8).fill('wP'),
+    ['wR', 'wN', 'wB', 'wQ', 'wK', 'wB', 'wN', 'wR']
+  ];
+  selectedChess = null;
+}
 
+function renderChess(stage) {
+  if (!chessBoard) initChess();
+  let grid = '';
+  for (let r = 0; r < 8; r++) {
+    for (let c = 0; c < 8; c++) {
+      const dark = (r + c) % 2 === 1;
+      const p = chessBoard[r][c];
+      const isSel = selectedChess && selectedChess.r === r && selectedChess.c === c;
+      grid += `<button onclick="clickChess(${r},${c})" class="aspect-square text-xl flex items-center justify-center ${dark ? 'bg-slate-800' : 'bg-slate-700/40'} ${isSel ? 'ring-2 ring-indigo-400' : ''}">${p ? CHESS_GLYPHS[p] : ''}</button>`;
+    }
+  }
+  stage.innerHTML = `
+    <div class="space-y-3">
+      <div class="flex items-center justify-between">
+        <span class="text-xs text-slate-300">Белые (снизу) — ход за тобой</span>
+        <button onclick="initChess(); renderCurrentModule();" class="px-2.5 py-1 rounded-lg bg-slate-800 text-xs">Сброс</button>
+      </div>
+      <div class="grid grid-cols-8 rounded-xl overflow-hidden border border-slate-700">${grid}</div>
+    </div>`;
+}
+
+function clickChess(r, c) {
+  const p = chessBoard[r][c];
+  if (selectedChess) {
+    const sr = selectedChess.r;
+    const sc = selectedChess.c;
+    if (!(sr === r && sc === c) && (!p || p.startsWith('b'))) {
+      chessBoard[r][c] = chessBoard[sr][sc];
+      chessBoard[sr][sc] = null;
+      selectedChess = null;
+      botChessMove();
+      renderCurrentModule();
+      return;
+    }
+    selectedChess = null;
+    renderCurrentModule();
+    return;
+  }
+  if (p && p.startsWith('w')) {
+    selectedChess = { r, c };
+    renderCurrentModule();
+  }
+}
+
+function botChessMove() {
+  for (let r = 0; r < 8; r++) {
+    for (let c = 0; c < 8; c++) {
+      const p = chessBoard[r][c];
+      if (p && p.startsWith('b')) {
+        const nr = r + 1;
+        if (nr < 8 && !chessBoard[nr][c]) {
+          chessBoard[nr][c] = p;
+          chessBoard[r][c] = null;
+          return;
+        }
+      }
+    }
+  }
+}
+
+async function exportBackup() {
+  const db = await openDB();
+  const tx = db.transaction('shelves', 'readonly');
+  const shelves = await new Promise((res) => {
+    const r = tx.objectStore('shelves').getAll();
+    r.onsuccess = () => res(r.result || []);
+  });
+  const payload = JSON.stringify({ state: appState, shelves }, null, 2);
+  const blob = new Blob([payload], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `artdirectoril-backup-${new Date().toISOString().slice(0, 10)}.json`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+function importBackup() {
+  const input = document.createElement('input');
+  input.type = 'file';
+  input.accept = 'application/json';
+  input.onchange = async () => {
+    const file = input.files?.[0];
+    if (!file) return;
+    const data = JSON.parse(await file.text());
+    if (data.state) {
+      appState = { ...appState, ...data.state };
+      saveLocalState();
+    }
+    if (Array.isArray(data.shelves)) {
+      const db = await openDB();
+      const tx = db.transaction('shelves', 'readwrite');
+      const store = tx.objectStore('shelves');
+      store.clear();
+      data.shelves.forEach((item) => {
+        const { id, ...rest } = item;
+        store.add(rest);
+      });
+      await new Promise((res) => { tx.oncomplete = res; });
+    }
+    renderCurrentModule();
+  };
+  input.click();
+}
+
+function escapeHtml(str) {
+  return String(str || '').replace(/[&<>"']/g, (m) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  }[m]));
+}
+
+loadLocalState();
+renderCurrentModule();
+</script>
+</body>
+</html>
